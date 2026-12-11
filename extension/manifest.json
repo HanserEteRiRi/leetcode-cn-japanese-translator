@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "力扣日语翻译",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "使用自己的 AI API，将力扣题面翻译为日语编程测验风格。",
   "permissions": ["storage"],
   "optional_host_permissions": [

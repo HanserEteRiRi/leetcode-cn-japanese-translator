@@ -1,4 +1,4 @@
-import { requestTranslation, TranslationError, validateGroups } from './provider.js';
+import { requestTranslation, TranslationError, validateSegments } from './provider.js';
 import { SETTINGS_KEY, getEndpointPermission, normalizeSettings } from './settings.js';
 
 // Restrict direct storage reads to extension pages and the service worker.
@@ -26,7 +26,7 @@ function isProblemPage(sender) {
 }
 
 async function translateProblem(input) {
-  const groups = validateGroups(input);
+  const segments = validateSegments(input);
   if (!(await storageRestricted)) {
     return { ok: false, error: '无法保护 API 设置，请重新加载扩展后重试。' };
   }
@@ -41,7 +41,7 @@ async function translateProblem(input) {
   if (!(await chrome.permissions.contains({ origins: [permission] }))) {
     return { ok: false, code: 'PERMISSION_REQUIRED', error: '请在扩展设置中重新保存并授予 API 访问权限。' };
   }
-  const translations = await requestTranslation(settings, groups);
+  const translations = await requestTranslation(settings, segments);
   return { ok: true, translations };
 }
 
@@ -67,7 +67,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  const result = message.type === 'open-options' ? openOptions() : translateProblem(message.groups);
+  const result = message.type === 'open-options' ? openOptions() : translateProblem(message.segments);
   result.then(sendResponse, error => {
     const errorMessage = error instanceof TranslationError ? error.message : '扩展暂时无法处理请求，请重试。';
     sendResponse({ ok: false, error: errorMessage });

@@ -6,10 +6,14 @@
   const BLOCK = "address, article, aside, blockquote, dd, details, div, dl, dt, figcaption, figure, h1, h2, h3, h4, h5, h6, hr, li, ol, p, pre, section, table, tbody, td, tfoot, th, thead, tr, ul";
   const PROTECTED = "br, code, img, math, mjx-container, picture, samp, svg, kbd, sub, sup, .example-io, .katex, .MathJax, [data-math], [aria-hidden=true], [hidden]";
   const EXCLUDED = "[data-example-lang-controls], [contenteditable], button, embed, iframe, input, object, script, select, style, textarea";
+  const TOKEN_PATTERN = /\[\[LCJP_\d+\]\]/g;
   const EXAMPLE_LABEL = /^(\s*)(输入|輸入|输出|輸出|解释|解釋|说明|說明|注意|input|output|explanation|note)(\s*[:：])/iu;
   const CHINESE_TEXT = /\p{Script=Han}/u;
   const LETTER = /\p{L}/u;
   const LITERAL = /\[\[LCJP_\d+\]\]|`[^`\n]+`|\$\$[^$\n]+\$\$|\$[^$\n]+\$|\\\([^\n]+?\\\)|\\\[[^\n]+?\\\]|"(?:\\.|[^"\\\n])*"|(?<!\w)'(?:\\.|[^'\\\n])*'(?!\w)|\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*|\[[^\]\n]*\])+|\bO\([^()\n]*(?:\([^()\n]*\)[^()\n]*)*\)|\[(?=[\s\d[{"'\]-])(?:[^\]\n]|\[[^\]\n]*\])*\]|(?<![\w.])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?!\w)|[<>=+*/^|&≤≥≠×÷−±]+|!=|(?<!\p{L})-(?!\p{L})|\b([A-Za-z_]\w*)/gu;
+  const MAX_SEGMENTS = 256;
+  const MAX_LENGTH = 24000;
+  const MAX_SEGMENT_LENGTH = 8000;
 
   let current = null;
   let path = location.pathname;
@@ -56,7 +60,7 @@
     return true;
   }
 
-  function captureTextParts(text, addText, keepText, chinese) {
+  function protectText(text, save, chinese) {
     const literals = [];
     const equation = /[<>=^≤≥≠×÷±]/u.test(text);
     for (const match of text.matchAll(LITERAL)) {
@@ -72,13 +76,13 @@
       }
     }
 
+    let translated = "";
     let offset = 0;
     for (const { start, end } of literals) {
-      addText(text.slice(offset, start));
-      keepText(text.slice(start, end));
+      translated += text.slice(offset, start) + save({ value: text.slice(start, end) });
       offset = end;
     }
-    addText(text.slice(offset));
+    return translated + text.slice(offset);
   }
 
   function createExampleEncoder(nodes) {
@@ -93,32 +97,37 @@
 
     let atLineStart = true;
     let explanation = false;
-    function encode(text, addText, keepText) {
-      for (const part of text.split(/(\r\n|\n|\r)/)) {
-        if (!part) continue;
-        if (/^[\r\n]+$/.test(part)) {
-          atLineStart = true;
-          keepText(part);
-          continue;
-        }
-
-        const label = atLineStart ? EXAMPLE_LABEL.exec(part) : null;
-        if (label) {
-          explanation = /^(解释|解釋|说明|說明|注意|explanation|note)$/iu.test(label[2]);
-          atLineStart = false;
-          keepText(label[1]);
-          addText(label[2] + label[3]);
-        } else if (part.trim()) {
-          atLineStart = false;
-        }
-
-        const value = label ? part.slice(label[0].length) : part;
-        if (explanation) captureTextParts(value, addText, keepText, CHINESE_TEXT.test(value));
-        else keepText(value);
+    const encode = (text, save) => text.split(/(\r\n|\n|\r)/).map((part) => {
+      if (!part) return "";
+      if (/^[\r\n]+$/.test(part)) {
+        atLineStart = true;
+        return save({ value: part });
       }
-    }
+
+      const label = atLineStart ? EXAMPLE_LABEL.exec(part) : null;
+      if (label) {
+        explanation = /^(解释|解釋|说明|說明|注意|explanation|note)$/iu.test(label[2]);
+        atLineStart = false;
+        const rest = part.slice(label[0].length);
+        const padding = label[1] ? save({ value: label[1] }) : "";
+        const content = explanation
+          ? protectExplanation(rest, save)
+          : rest && save({ value: rest });
+        return padding + label[2] + label[3] + content;
+      }
+
+      if (part.trim()) atLineStart = false;
+      return explanation ? protectExplanation(part, save) : save({ value: part });
+    }).join("");
 
     return { encode, newLine: () => { atLineStart = true; } };
+  }
+
+  function protectExplanation(text, save) {
+    const [, start, content, end] = /^(\s*)(.*?)(\s*)$/u.exec(text);
+    const leading = start ? save({ value: start }) : "";
+    const protectedText = protectText(content, save, CHINESE_TEXT.test(content));
+    return leading + protectedText + (end ? save({ value: end }) : "");
   }
 
   function createPlan(page) {
@@ -134,61 +143,37 @@
     description.lang = "ja";
     for (const element of description.querySelectorAll(EXCLUDED)) element.remove();
 
-    const groups = [];
+    const segments = [];
+    let sequence = 0;
 
     function captureRun(parent, nodes, preformatted = false) {
       if (!nodes.length) return;
+      const actions = new Map();
+      const save = (action) => {
+        const token = `[[LCJP_${sequence++}]]`;
+        actions.set(token, action);
+        return token;
+      };
       const sample = preformatted || parent.closest(".example-block") ? createExampleEncoder(nodes) : null;
       if (preformatted && !sample) return;
 
-      const parts = [];
-      const slots = [];
       const chinese = CHINESE_TEXT.test(nodes.map((node) => node.textContent).join(""));
-      function markFixed() {
-        if (parts.at(-1) !== null) parts.push(null);
-      }
-
-      function capture(node) {
+      function encode(node) {
         if (node.nodeType === Node.TEXT_NODE) {
-          const fragment = document.createDocumentFragment();
-          function keepText(text) {
-            if (!text) return;
-            fragment.append(text);
-            if (text.trim() || /[\r\n]/u.test(text)) markFixed();
-          }
-          function addText(text) {
-            const value = text.trim();
-            if (!LETTER.test(value)) {
-              keepText(text);
-              return;
-            }
-            const start = text.indexOf(value);
-            const slot = document.createTextNode(text);
-            fragment.append(slot);
-            parts.push(value);
-            slots.push({ node: slot, leading: text.slice(0, start), trailing: text.slice(start + value.length) });
-          }
-
-          const titleNumber = parent === title ? node.data.match(/^\s*\d+\.\s*/u)?.[0] ?? "" : "";
-          keepText(titleNumber);
-          const text = node.data.slice(titleNumber.length);
-          if (sample) sample.encode(text, addText, keepText);
-          else captureTextParts(text, addText, keepText, chinese);
-          node.replaceWith(fragment);
-          return;
+          return sample ? sample.encode(node.data, save) : protectText(node.data, save, chinese);
         }
-
-        if (node.nodeType !== Node.ELEMENT_NODE) return;
         if (node.nodeName === "BR") sample?.newLine();
-        if (node.matches(PROTECTED) || (sample && !node.textContent.trim())) {
-          if (!node.matches("[hidden], [aria-hidden=true]")) markFixed();
-          return;
+        if (node.nodeType !== Node.ELEMENT_NODE || node.matches(PROTECTED) ||
+            (sample && !node.textContent.trim())) {
+          return save({ node });
         }
-        [...node.childNodes].forEach(capture);
+        const start = save({ open: node });
+        const body = [...node.childNodes].map(encode).join("");
+        return start + body + save({ close: true });
       }
 
-      nodes.forEach(capture);
-      if (slots.length) groups.push({ parts, slots });
+      const text = nodes.map(encode).join("").trim();
+      if (LETTER.test(text.replace(TOKEN_PATTERN, ""))) segments.push({ parent, nodes, text, actions });
     }
 
     function visit(parent) {
@@ -197,7 +182,7 @@
         return;
       }
       let run = [];
-      for (const child of [...parent.childNodes]) {
+      for (const child of parent.childNodes) {
         if (child.nodeType === Node.ELEMENT_NODE && child.matches(BLOCK) && !child.matches(PROTECTED)) {
           captureRun(parent, run, false);
           run = [];
@@ -211,21 +196,44 @@
 
     captureRun(title, [...title.childNodes], false);
     visit(description);
-    return { title, description, groups };
+    return { title, description, segments };
   }
 
   function applyTranslations(plan, translations) {
-    if (!Array.isArray(translations) || translations.length !== plan.groups.length) {
+    if (!Array.isArray(translations) || translations.length !== plan.segments.length) {
       throw new Error("AI 返回的翻译条数不匹配。");
     }
-    for (const [index, { slots }] of plan.groups.entries()) {
-      const group = translations[index];
-      if (!Array.isArray(group) || group.length !== slots.length || group.some((value) => typeof value !== "string")) {
-        throw new Error("AI 返回的译文片段与题面不匹配。");
+    for (const [index, segment] of plan.segments.entries()) {
+      const value = translations[index];
+      const tokens = typeof value === "string" && value.match(TOKEN_PATTERN);
+      const expected = [...segment.actions.keys()];
+      if (typeof value !== "string" || !value.trim() ||
+          (tokens || []).join("") !== expected.join("") ||
+          !value.replace(TOKEN_PATTERN, "").trim()) {
+        throw new Error("AI 返回的翻译缺少文字或更改了题目中的占位符。请重试。");
       }
-      slots.forEach(({ node, leading, trailing }, part) => {
-        node.data = leading + group[part].trim() + trailing;
-      });
+
+      const fragment = document.createDocumentFragment();
+      const stack = [fragment];
+      let offset = 0;
+      for (const match of value.matchAll(TOKEN_PATTERN)) {
+        const destination = stack.at(-1);
+        destination.append(document.createTextNode(value.slice(offset, match.index)));
+        const action = segment.actions.get(match[0]);
+        if (action.open) {
+          const wrapper = action.open.cloneNode(false);
+          destination.append(wrapper);
+          stack.push(wrapper);
+        } else if (action.close) {
+          stack.pop();
+        } else {
+          destination.append(action.node?.cloneNode(true) ?? document.createTextNode(action.value));
+        }
+        offset = match.index + match[0].length;
+      }
+      stack.at(-1).append(document.createTextNode(value.slice(offset)));
+      segment.parent.insertBefore(fragment, segment.nodes[0]);
+      for (const node of segment.nodes) node.remove();
     }
   }
 
@@ -300,10 +308,14 @@
     page.status.removeAttribute("data-error");
     try {
       const plan = createPlan(page);
-      const groups = plan.groups.map(({ parts }) => parts);
-      if (!groups.length) throw new Error("未找到可翻译的题目文字。");
+      const segments = plan.segments.map(({ text }) => text);
+      if (!segments.length) throw new Error("未找到可翻译的题目文字。");
+      if (segments.length > MAX_SEGMENTS || segments.some((text) => text.length > MAX_SEGMENT_LENGTH) ||
+          segments.reduce((sum, text) => sum + text.length, 0) > MAX_LENGTH) {
+        throw new Error("这道题的题干超过单次翻译长度上限。");
+      }
 
-      const result = await chrome.runtime.sendMessage({ type: "translate-problem", groups });
+      const result = await chrome.runtime.sendMessage({ type: "translate-problem", segments });
       if (!stillCurrent(page, sourceTitle, sourceDescription)) return;
       if (!result?.ok) {
         page.settings.hidden = !["NOT_CONFIGURED", "PERMISSION_REQUIRED"].includes(result?.code);
