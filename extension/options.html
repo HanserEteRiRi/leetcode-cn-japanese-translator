@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>API 设置 · 力扣日语翻译</title>
+    <link rel="icon" href="icons/32.png">
+    <link rel="stylesheet" href="options.css">
+    <script type="module" src="options.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="page-header">
+        <img src="icons/48.png" alt="" width="48" height="48">
+        <div>
+          <p class="product">力扣日语翻译</p>
+          <h1>API 设置</h1>
+        </div>
+      </header>
+      <form id="settings-form">
+        <p class="intro">填写 OpenAI Chat Completions 兼容接口。保存后，到力扣题面点击「翻译成日语」。</p>
+        <fieldset disabled>
+          <div class="field">
+            <label for="endpoint">API 地址</label>
+            <input id="endpoint" name="endpoint" type="url" required maxlength="2048" placeholder="https://api.openai.com/v1/chat/completions" aria-describedby="endpoint-hint" spellcheck="false" autocapitalize="off" autocomplete="off">
+            <p class="hint" id="endpoint-hint">填写接收请求的完整 URL，例如以 <code>/v1/chat/completions</code> 结尾的地址。</p>
+          </div>
+          <div class="field">
+            <label for="model">模型 ID</label>
+            <input id="model" name="model" type="text" required maxlength="200" placeholder="填写服务商提供的模型 ID" spellcheck="false" autocapitalize="off" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="api-key">API Key <span class="optional">可选</span></label>
+            <div class="key-input">
+              <input id="api-key" name="apiKey" type="password" maxlength="4096" aria-describedby="key-hint" spellcheck="false" autocapitalize="off" autocomplete="off">
+              <button id="toggle-key" class="secondary" type="button" aria-controls="api-key">显示</button>
+            </div>
+            <p class="hint" id="key-hint">仅保存到此浏览器的扩展存储。无需认证的接口可留空。</p>
+          </div>
+          <button id="save" class="primary" type="submit">保存设置</button>
+        </fieldset>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </form>
+      <p class="footnote">点击翻译时，扩展会把当前题目标题和题面发送给你配置的 API。</p>
+    </main>
+  </body>
+</html>
