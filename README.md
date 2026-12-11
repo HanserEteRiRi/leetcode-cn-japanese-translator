@@ -6,7 +6,7 @@
 
 两个平台使用同一个 Manifest V3 安装包。扩展在 Edge 内运行，安装时直接加载解压后的 `extension` 文件夹即可。[Microsoft Edge 扩展 API 支持](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/api-support)
 
-1. 在 GitHub 的 **Releases** 页面下载 `leetcode-ja-edge-1.0.0.zip`，然后解压。在 macOS 上可以双击 ZIP 用 Finder 解压。从源码安装时，使用仓库中的 `extension` 文件夹。
+1. 在 GitHub 的 **Releases** 页面下载 `leetcode-ja-edge-1.0.1.zip`，然后解压。在 macOS 上可以双击 ZIP 用 Finder 解压。从源码安装时，使用仓库中的 `extension` 文件夹。
 2. 打开 Edge 的 `edge://extensions` 页面，开启「开发人员模式」。
 3. 点击「加载解压缩的扩展」，选择包含 `manifest.json` 的 `extension` 文件夹。
 4. 已打开力扣题面时，刷新一次以启用扩展。保留刚才加载的文件夹，Edge 会从该位置读取扩展文件。[Microsoft Edge 本地安装说明](https://learn.microsoft.com/en-us/microsoft-edge/extensions/getting-started/extension-sideloading)
@@ -31,7 +31,7 @@
 2. 点击题面中的「翻译成日语」。译文会显示在题面中，可随时切回原文。
 3. 换题后，点击新题的翻译按钮。翻译失败时会显示原因，可在同一题重试。
 
-每次请求只发送当前题目标题和题面中需要翻译的文本。代码、公式和示例值由扩展保留并还原。API Key 保存于当前 Edge 配置文件的扩展本地存储，调用次数及费用由配置的 API 服务商决定。
+每次请求按段落发送当前题目标题和题面中需要翻译的文本，保留元素的位置用 `null` 表示。代码、公式、示例值和页面样式由扩展在本地保留。API Key 保存于当前 Edge 配置文件的扩展本地存储，调用次数及费用由配置的 API 服务商决定。
 
 ## 在项目中运行回归测试
 
@@ -61,8 +61,8 @@ node tests/browser-smoke.cjs
 
 | 文件 | 用途 |
 | --- | --- |
-| `dist/leetcode-ja-edge-1.0.0.zip` | 上传到 GitHub Release 的 Assets，供 Windows 和 macOS 用户下载。 |
-| `dist/leetcode-ja-source-1.0.0.zip` | 解压后，将其中的目录和文件提交到 GitHub 仓库根目录。 |
-| `RELEASE_NOTES.md` | 填入 Release 的说明栏，版本标签为 `v1.0.0`。 |
+| `dist/leetcode-ja-edge-1.0.1.zip` | 上传到 GitHub Release 的 Assets，供 Windows 和 macOS 用户下载。 |
+| `dist/leetcode-ja-source-1.0.1.zip` | 解压后，将其中的目录和文件提交到 GitHub 仓库根目录。 |
+| `RELEASE_NOTES.md` | 填入 Release 的说明栏，版本标签为 `v1.0.1`。 |
 
 源码提交后，从仓库的 **Releases** 选择 **Draft a new release**，选择标签和目标分支，填写说明并添加安装包。[GitHub Releases 文档](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)

@@ -38,18 +38,26 @@ async function startMockApi() {
       let raw = '';
       for await (const chunk of request) raw += chunk;
       const body = JSON.parse(raw);
-      const segments = JSON.parse(body.messages.find(message => message.role === 'user').content);
-      requests.push({ method: request.method, url: request.url, headers: request.headers, body, segments });
-      const translations = segments.map(segment => segment.replace(/\p{Script=Han}+/gu, japanese));
-      if (responseMode === 'bad-placeholder') {
-        translations[0] = translations[0].replace(/\[\[LCJP_\d+\]\]/, '');
-      } else if (responseMode === 'bad-markup') {
-        translations[1] += inertMarkup;
+      const groups = JSON.parse(body.messages.find(message => message.role === 'user').content);
+      requests.push({ method: request.method, url: request.url, headers: request.headers, body, groups });
+      const translations = groups.map(group => group.filter(part => part !== null)
+        .map(part => part.replace(/\p{Script=Han}+/gu, japanese)));
+      if (responseMode === 'missing-text') {
+        translations[0].pop();
+      } else if (responseMode === 'model-formatting') {
+        translations[1][0] += inertMarkup;
+        groups.forEach((group, i) => {
+          let part = 0;
+          const text = translations[i];
+          translations[i] = group.map(value => value === null ? null : text[part++]);
+        });
       } else if (responseMode === 'delayed') {
         await new Promise(resolveResponse => { releaseResponse = resolveResponse; });
       }
+      const json = JSON.stringify(translations);
+      const content = responseMode === 'model-formatting' ? '```json\n' + json + '\n```' : json;
       response.writeHead(200, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(translations) } }] }));
+      response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content } }] }));
     } catch (error) {
       response.writeHead(500).end(String(error));
     }
@@ -171,13 +179,13 @@ async function run({ pregrant, checkDenialOnly, headed }) {
     await options.close();
     console.log(`PASS settings validation, key visibility, ${pregrant ? 'pregranted' : 'runtime'} permission scope, local persistence`);
 
-    api.setMode('bad-placeholder');
+    api.setMode('missing-text');
     await translate.click();
-    await waitForText(page, '[data-lcjp-status]', /占位符/);
+    await waitForText(page, '[data-lcjp-status]', /译文片段与题面不匹配/);
     assert.equal(await translation.count(), 0);
     assert.equal(await description.innerHTML(), original);
 
-    api.setMode('bad-markup');
+    api.setMode('model-formatting');
     await translate.click();
     await translation.waitFor();
     assert.equal(api.requests.length, 2);
@@ -186,11 +194,9 @@ async function run({ pregrant, checkDenialOnly, headed }) {
     assert.equal(actual.url, '/v1/chat/completions');
     assert.equal(actual.headers.authorization, `Bearer ${key}`);
     assert.equal(actual.body.model, model);
-    assert.equal(actual.segments.some(segment => /编辑器|讨论/.test(segment)), false);
-    assert.match(actual.segments.join('\n'), /两数之和/);
-    assert.match(actual.segments.join('\n'), /\[\[LCJP_\d+\]\]/);
-    assert.doesNotMatch(actual.segments.join('\n'), /\[2,7,11,15\]/);
-    assert.doesNotMatch(actual.segments.join('\n'), /\[1,2\]/);
+    const sentText = actual.groups.flat().filter(part => part !== null).join('\n');
+    assert.deepEqual(actual.groups[0], [null, '两数之和']);
+    assert.doesNotMatch(sentText, /编辑器|讨论|\[\[LCJP_|\[2,7,11,15\]|\[1,2\]/);
     assert.equal(await page.locator('#editor').textContent(), '编辑器：请保留编辑器中的中文。');
     assert.equal(await page.locator('#discussion').textContent(), '讨论：请保留讨论中的中文。');
     assert.doesNotMatch(await page.locator('body').innerHTML(), new RegExp(key));
@@ -198,6 +204,8 @@ async function run({ pregrant, checkDenialOnly, headed }) {
     assert.ok((await translation.textContent()).includes(inertMarkup));
     assert.equal(await page.locator('img[data-lcjp-probe]').count(), 0);
     assert.equal(await translation.locator('a[href="/help/"]').count(), 1);
+    assert.equal(await page.locator('[data-lcjp-translated-title]').textContent(), `1. ${japanese}`);
+    assert.deepEqual(await translation.locator('p').first().locator('code').allTextContents(), ['nums', 'target']);
     assert.match(await translation.locator('pre').textContent(), /nums = \[2,7,11,15\], target = 9/);
     assert.equal(await translation.locator('.example-io').textContent(), 'nums = [1,2], target = 3');
     assert.equal(await translation.locator('sup').textContent(), '4');
@@ -207,7 +215,7 @@ async function run({ pregrant, checkDenialOnly, headed }) {
     assert.equal(await description.innerHTML(), original);
     assert.equal(await heading.textContent(), '1. 两数之和');
     assert.equal(api.requests.length, 2);
-    console.log('PASS localhost Chat Completions, problem-only request, placeholders, safe rendering, original restoration');
+    console.log('PASS placeholder-free request, fenced and null-padded model output, preserved markup, safe rendering, original restoration');
 
     await page.evaluate(path => navigate(path), '/problems/add-two-numbers/description/');
     await waitForText(page, headingSelector, /两数相加/);
@@ -220,7 +228,7 @@ async function run({ pregrant, checkDenialOnly, headed }) {
       await new Promise(resolveDelay => setTimeout(resolveDelay, 25));
     }
     assert.equal(api.requests.length, 3);
-    assert.match(api.requests.at(-1).segments.join('\n'), /两数相加/);
+    assert.deepEqual(api.requests.at(-1).groups[0], [null, '两数相加']);
     await page.evaluate(path => navigate(path, 300), problemPath);
     await waitForText(page, headingSelector, /两数之和/);
     api.release();
